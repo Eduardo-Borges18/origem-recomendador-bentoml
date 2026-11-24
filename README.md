@@ -1,128 +1,129 @@
-# Origem Recomenda
+# Origem Recomenda | AV2
 
-Mockup do módulo de recomendação de produtos do marketplace **Origem**. Recebe um produto ou usuário como contexto e devolve até oito produtos públicos ordenados. Trilha A da AV1 prática: serviço em BentoML, com catálogo sintético de 12 produtos. O ranqueamento é uma regra determinística, conforme a especificação da AV1; não usa modelo treinado nem dados reais.
+Serviço BentoML de recomendação do marketplace Origem.
 
-**Grupo 3 — Squad Origem** · Turma **AdsA-Regular**  
-**Integrantes:** Eduardo Borges Cordeiro de Oliveira Carlos; Eliziane Mota; Pedro Iranildo; Ricardo Severiano; Sérgio Chousinho.
+**Grupo 3, Squad Origem, turma AdsA-Regular**
 
-## Estrutura
+**Integrantes**
 
-- `service.py`: endpoint HTTP, validação, elegibilidade, ordenação, fallback e log operacional.
-- `catalogo.json`: 12 produtos fictícios, incluindo exemplos inativo e sem estoque.
-- `requirements.txt`: dependências Python.
+- Eduardo Borges Cordeiro de Oliveira Carlos
+- Eliziane Mota
+- Pedro Iranildo
+- Ricardo Severiano
+- Sérgio Chousinho
 
-## Instalação e execução
+## 1. Instalação e execução
 
-Requisitos: Python 3.11 ou superior e acesso à internet apenas para instalar as dependências. Não é necessária chave de API, banco de dados ou conexão com o Origem.
+Use Python 3.11 ou superior e `curl`. Execute na raiz da cópia da AV2.
 
-Em Linux/macOS:
+**Linux ou macOS**
 
 ```bash
-git clone https://github.com/Eduardo-Borges18/origem-recomendador-bentoml.git
-cd origem-recomendador-bentoml
 python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-bentoml serve service:RecomendadorOrigem --port 3000
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/bentoml serve service:RecomendadorOrigem --host 127.0.0.1 --port 3000 --do-not-track
 ```
 
-Em Windows PowerShell, após clonar e entrar na pasta:
+**Windows PowerShell com Python 3.12**
 
 ```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-bentoml serve service:RecomendadorOrigem --port 3000
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\bentoml.exe serve service:RecomendadorOrigem --host 127.0.0.1 --port 3000 --do-not-track
 ```
 
-O serviço deve ficar em `http://localhost:3000`. Em outro terminal, use os comandos abaixo. No PowerShell, substitua `curl` por `curl.exe`.
+A rota `GET /recomendacoes` aceita `produtoId` ou `usuarioId`. Informe exatamente um UUID. O `limite` varia de 1 a 8. O padrão é 8.
 
-## Ambiente de validação
+Para rodar os testes, use o Python da `.venv` com `-m unittest discover -s tests -v`.
 
-O serviço foi instalado e executado a partir do repositório em Windows, com as seguintes versões:
+## 2. Dicionário de dados
 
-| Componente | Versão verificada |
-|---|---|
-| Python | 3.11.9 |
-| BentoML | 1.4.39 |
-| FastAPI | 0.143.0 |
+O arquivo [catalogo.json](catalogo.json) contém 13 produtos fictícios. O brinco `013` é o único produto em Biojoias. Os exemplos abreviam os UUIDs pelos três últimos dígitos.
 
-Validação registrada por **Byteric** em **13/10/2026**, sobre o código do commit [`deb1ad8`](https://github.com/Eduardo-Borges18/origem-recomendador-bentoml/commit/deb1ad89774d3be5a218b2749ead4ee780756875), após as correções de logs e de limite excessivamente longo. Os quatro casos documentados abaixo passaram, incluindo a ordem dos itens, os campos públicos e os erros HTTP 400.
+| Campo | Significado no Origem |
+| --- | --- |
+| `id` | UUID público do produto no catálogo. |
+| `nome` | Nome da peça exibido na vitrine. |
+| `preco` | Preço em reais, como texto com duas casas decimais. |
+| `categoria` | Tipo de artesanato usado na busca de peças relacionadas. |
+| `regiao` | Localidade do artesão usada na prioridade regional. |
+| `imagemPrincipal` | URL da foto exibida na vitrine. |
+| `notaMedia` | Média das avaliações. `null` indica ausência de avaliações. |
+| `vendas` | Unidades vendidas usadas para ordenar por popularidade. |
+| `ativo` | Indica se o produto está disponível na vitrine. |
+| `estoque` | Unidades disponíveis para venda. Zero impede a recomendação. |
 
-Também foi confirmado que um `limite` com 4.301 dígitos retorna HTTP 400 com o código `LIMITE_INVALIDO`. Os logs INFO emitiram estratégia, quantidade, duração e status, conforme o RF-08.
+## 3. Funções de acesso
 
-Para conferir as versões no ambiente em que o docente reproduzir o mockup:
+- `buscar_produto(produto_id)` consulta a referência por UUID. A referência fornece categoria e região. Devolve `None` quando o produto estiver ausente.
+- `listar_produtos_elegiveis(excluir_id, categoria)` devolve candidatos ativos, com estoque e sem duplicatas. Os filtros são opcionais. Devolve `[]` se nenhum item atender aos filtros.
+
+As funções compartilham uma leitura do catálogo por requisição. A rota ordena os candidatos e devolve campos públicos.
+
+### Experimento com vendas
+
+Faça este experimento depois de conferir o resumo. Pare o serviço com `Ctrl+C`. Copie `catalogo.json` para `.venv/catalogo-experimento.json`.
+
+Execute o mesmo comando de inicialização com estas variáveis.
+
+| Variável | Valor |
+| --- | --- |
+| `ORIGEM_CATALOGO` | `.venv/catalogo-experimento.json` |
+| `ORIGEM_LOG_ACESSOS` | `.venv/acessos-experimento.jsonl` |
+
+Use `export NOME=valor` no Linux ou macOS. No PowerShell, use `$env:NOME = 'valor'`.
+
+Execute a primeira chamada abaixo. A ordem inicial é `003`, `002`, `004`. Na cópia, mude `vendas` de `20` para `21` no produto `002`. Salve e repita a primeira chamada. A ordem muda para `002`, `003`, `004`.
+
+## 4. Três chamadas para gerar o log
+
+Abra outro terminal na raiz do projeto. Mantenha o serviço rodando. No PowerShell, use `curl.exe` no lugar de `curl`.
 
 ```bash
-python --version
-python -m pip show bentoml fastapi
+curl -fsS -w '\n' 'http://127.0.0.1:3000/recomendacoes?produtoId=00000000-0000-4000-8000-000000000001&limite=3'
+curl -fsS -w '\n' 'http://127.0.0.1:3000/recomendacoes?produtoId=00000000-0000-4000-8000-000000000013&limite=2'
+curl -fsS -w '\n' 'http://127.0.0.1:3000/recomendacoes?produtoId=00000000-0000-4000-8000-000000000099&limite=2'
 ```
 
-## Contrato
+| Chamada | Resposta HTTP 200 | Novas linhas |
+| --- | --- | --- |
+| `001`, cerâmica | `categoria_regiao_vendas_avaliacao_v1` com `003`, `002`, `004` | 2 |
+| `013`, categoria sem semelhantes | `popularidade_geral_v1` com `007`, `004` | 3 |
+| `099`, UUID inexistente | `popularidade_geral_v1` com `007`, `004` | 2 |
 
-`GET /recomendacoes?produtoId=<UUID>&limite=<1..8>` ou `GET /recomendacoes?usuarioId=<UUID>&limite=<1..8>`. Informe **exatamente um** contexto. `limite` é opcional e vale 8 por padrão.
+Abra `logs/acessos.jsonl`. Use `cat logs/acessos.jsonl` no Linux ou macOS. No PowerShell, use `Get-Content -Encoding utf8 logs/acessos.jsonl`.
 
-Resposta 200: `{"estrategia":"categoria_regiao_vendas_avaliacao_v1","itens":[...]}`. Cada item contém apenas `id`, `nome`, `preco`, `categoria`, `imagemPrincipal` e `notaMedia`. Erros de entrada retornam HTTP 400 no formato `{"error":{"code":"...","message":"...","details":{}}}`.
+Cada linha registra horário UTC, função e rota. Também inclui parâmetros resumidos, quantidade, IDs retornados e status. O log inclui o código quando há erro. Só identificadores confirmados de produtos entram no arquivo.
 
-Com `produtoId` encontrado, o serviço filtra itens ativos, com estoque e da mesma categoria; exclui o próprio produto e IDs repetidos. Prioriza a região do artesão do produto de contexto e desempata por vendas decrescentes, nota decrescente e UUID crescente. Para `usuarioId`, produto desconhecido ou categoria sem candidatos, usa popularidade geral. O contexto `usuarioId` é apenas um gatilho de cold start neste mockup; não há autenticação nem personalização.
+Repetir as chamadas acrescenta linhas ao mesmo arquivo. Use `ORIGEM_LOG_ACESSOS` para escolher outro arquivo por execução. O log operacional da resposta continua no terminal.
 
-## RFs da AV1 → implementação
+## 5. Resumo do uso dos dados
 
-| Requisito | Onde verificar | Situação neste mockup |
-|---|---|---|
-| RF-01 Contexto válido | `GET /recomendacoes` | Aceita exatamente um UUID de produto ou usuário e limite 1–8. |
-| RF-02 Elegibilidade | `service.py:elegiveis` | Exclui inativos, sem estoque, duplicados e o produto de contexto. |
-| RF-03 Ordenação relacionada | `service.py:recomendacoes` | Mesma categoria, prioridade regional, vendas, nota e UUID. |
-| RF-04 Cold start | `service.py:recomendacoes` | Popularidade geral para usuário ou falta de contexto aproveitável. |
-| RF-05 Interface | `GET /recomendacoes` | Devolve `estrategia` e no máximo oito DTOs públicos. |
-| RF-06 Adapters do frontend | Contrato HTTP neste README | Adapter do frontend fica fora deste mockup isolado. |
-| RF-07 Erros | `GET /recomendacoes` | HTTP 400 com códigos `CONTEXTO_INVALIDO` ou `LIMITE_INVALIDO`. |
-| RF-08 Observabilidade | `service.py:registrar` | Loga estratégia, quantidade, duração e status sem dados pessoais. |
-
-**Conferência com a AV1 original:** comparei esta tabela com a seção de requisitos funcionais da especificação da AV1 (versão 1.0, 16/09/2026) e com `requirements.md`, usando acesso de leitura. RF-01 a RF-05, RF-07 e RF-08 correspondem ao contrato descrito; RF-06 prevê adapters no frontend e está identificado acima como fora deste mockup isolado. Os documentos originais do Drive exigem uma conta com permissão de leitura; esta tabela permite conferir o escopo do mockup diretamente no repositório.
-
-Os RNFs de desempenho com 1.000 itens e testes contra PostgreSQL real são metas da integração futura e não são demonstrados por este catálogo em memória. O mockup também não implementa sessão, persistência ou os adapters do frontend.
-
-## Casos de teste copiáveis
-
-Os quatro casos abaixo foram executados e passaram no ambiente de validação registrado acima, após as correções de logs INFO e de limite excessivamente longo. Foram conferidos os códigos HTTP, a estratégia, a ordem dos itens e os campos públicos das respostas de sucesso, além dos códigos de erro das entradas inválidas. Compare a resposta real com os campos mostrados; espaços e ordem das chaves JSON podem variar.
-
-### 1. Produto relacionado: região, nota e elegibilidade
+Execute na raiz do projeto.
 
 ```bash
-curl -sS 'http://localhost:3000/recomendacoes?produtoId=00000000-0000-4000-8000-000000000001&limite=3'
+.venv/bin/python resumo_acessos.py
 ```
 
-Resultado esperado (HTTP 200): estratégia `categoria_regiao_vendas_avaliacao_v1`; IDs dos itens nesta ordem: `00000000-0000-4000-8000-000000000003`, `00000000-0000-4000-8000-000000000002`, `00000000-0000-4000-8000-000000000004`. Os produtos 5 (inativo) e 6 (sem estoque) e o produto 1 não aparecem.
+No PowerShell, execute `.\.venv\Scripts\python.exe resumo_acessos.py`. Se configuradas, use as mesmas variáveis do serviço.
 
-### 2. Cold start com usuário
+O roteiro gera três buscas e quatro listagens. O resumo exibirá um erro `PRODUTO_NAO_ENCONTRADO`. Cada ID retornado conta uma consulta por linha. Os candidatos entram na contagem antes do limite HTTP.
 
-```bash
-curl -sS 'http://localhost:3000/recomendacoes?usuarioId=00000000-0000-4000-8000-000000000099&limite=2'
-```
+## 6. Respostas sobre as três chamadas
 
-Resultado esperado (HTTP 200): estratégia `popularidade_geral_v1`; IDs `00000000-0000-4000-8000-000000000007` e `00000000-0000-4000-8000-000000000004`, nessa ordem. São os dois itens elegíveis com mais vendas.
+- **(a)** Os produtos `001` a `004` apareceram três vezes cada.
+- **(b)** O filtro excluiu `005` inativo e `006` esgotado.
+- **(c)** A busca do UUID `099` falhou e acionou popularidade.
 
-### 3. Dois contextos inválidos
+## 7. Uso de IA generativa
 
-```bash
-curl -i 'http://localhost:3000/recomendacoes?produtoId=00000000-0000-4000-8000-000000000001&usuarioId=00000000-0000-4000-8000-000000000099'
-```
+O Codex auxiliou no código, nos testes e na documentação. A recomendação segue regras determinísticas do catálogo.
 
-Resultado esperado: HTTP 400 e corpo `{"error":{"code":"CONTEXTO_INVALIDO","message":"Informe exatamente um contexto de recomendação.","details":{}}}`.
-
-### 4. Limite fora do contrato
-
-```bash
-curl -i 'http://localhost:3000/recomendacoes?produtoId=00000000-0000-4000-8000-000000000001&limite=9'
-```
-
-Resultado esperado: HTTP 400 e código `LIMITE_INVALIDO`.
-
-## Referências do trabalho
+## Referências da AV1
 
 - [Especificação da AV1](https://drive.google.com/file/d/1lbBPER6xpXVq9lHPlZKDtRiMVHZKAAT0/view)
 - [Requisitos](https://drive.google.com/file/d/1aIMPG_Qj_mqCTpK6WkdECas2pMCqzEZX/view)
 - [Design](https://drive.google.com/file/d/1SDQ5GDwK_6XM377B6QJoTgSXGcjCYAdr/view)
 - [Produto](https://drive.google.com/file/d/1p_Y_C7UoktB2OKV9zfE3EUpcdFNfCnLW/view)
-- [Documentação do BentoML: aplicações ASGI](https://docs.bentoml.com/en/latest/build-with-bentoml/asgi.html)
+- [README da AV1 com a validação do mockup](https://github.com/Eduardo-Borges18/origem-recomendador-bentoml/blob/f2a1047/README.md)
+- [Documentação do BentoML sobre aplicações ASGI](https://docs.bentoml.com/en/latest/build-with-bentoml/asgi.html)

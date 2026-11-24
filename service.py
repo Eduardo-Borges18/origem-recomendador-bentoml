@@ -1,17 +1,17 @@
-"""Mockup determinístico do módulo de recomendação do Origem."""
+"""Módulo de recomendação do Origem."""
 
-import json
 import logging
 import re
 import time
-from pathlib import Path
 from uuid import UUID
 
 import bentoml
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-CATALOGO = json.loads(Path(__file__).with_name("catalogo.json").read_text(encoding="utf-8"))
+from acesso_dados import Catalogo, CatalogoIndisponivel, LogAcessosIndisponivel
+
+
 CAMPOS_PUBLICOS = ("id", "nome", "preco", "categoria", "imagemPrincipal", "notaMedia")
 logger = logging.getLogger("origem.recomendacoes")
 logger.setLevel(logging.INFO)
@@ -26,10 +26,10 @@ def registrar(estrategia: str, quantidade: int, inicio: float, status: int) -> N
     )
 
 
-def erro(codigo: str, mensagem: str, inicio: float) -> JSONResponse:
-    registrar("erro_validacao", 0, inicio, 400)
+def erro(codigo: str, mensagem: str, inicio: float, *, status: int = 400) -> JSONResponse:
+    registrar("erro_validacao" if status == 400 else "erro_tecnico", 0, inicio, status)
     return JSONResponse(
-        status_code=400,
+        status_code=status,
         content={"error": {"code": codigo, "message": mensagem, "details": {}}},
     )
 
@@ -41,18 +41,29 @@ def uuid_valido(valor: str) -> str | None:
         return None
 
 
-def elegiveis(excluir_id: str | None) -> list[dict]:
-    vistos = set()
-    resultado = []
-    for produto in CATALOGO:
-        identificador = produto["id"]
-        if (
-            produto["ativo"] and produto["estoque"] > 0
-            and identificador != excluir_id and identificador not in vistos
-        ):
-            vistos.add(identificador)
-            resultado.append(produto)
-    return resultado
+def ordem_popularidade(produto: dict) -> tuple[int, float, str]:
+    nota = produto["notaMedia"]
+    return -produto["vendas"], -nota if nota is not None else float("inf"), produto["id"]
+
+
+def ordenar_recomendacoes(catalogo: Catalogo, produto_id: str | None) -> tuple[str, list[dict]]:
+    referencia = catalogo.buscar_produto(produto_id) if produto_id is not None else None
+    excluir_id = referencia["id"] if referencia is not None else None
+    if referencia is not None:
+        relacionados = catalogo.listar_produtos_elegiveis(
+            excluir_id=excluir_id, categoria=referencia["categoria"],
+        )
+        if relacionados:
+            ordenados = sorted(
+                relacionados,
+                key=lambda produto: (produto["regiao"] != referencia["regiao"], *ordem_popularidade(produto)),
+            )
+            return "categoria_regiao_vendas_avaliacao_v1", ordenados
+
+    candidatos = catalogo.listar_produtos_elegiveis(excluir_id=excluir_id)
+    if candidatos:
+        return "popularidade_geral_v1", sorted(candidatos, key=ordem_popularidade)
+    return "sem_resultados", []
 
 
 def publico(produto: dict) -> dict:
@@ -84,32 +95,20 @@ def recomendacoes(request: Request):
         return erro("LIMITE_INVALIDO", "O limite deve ser inteiro entre 1 e 8.", inicio)
 
     produto_id = contexto_id if produtos else None
-    candidatos = elegiveis(produto_id)
-    referencia = next((p for p in CATALOGO if p["id"] == produto_id), None)
-    relacionados = (
-        [p for p in candidatos if p["categoria"] == referencia["categoria"]]
-        if referencia is not None else []
-    )
-
-    if relacionados:
-        estrategia = "categoria_regiao_vendas_avaliacao_v1"
-        ordenados = sorted(
-            relacionados,
-            key=lambda p: (p["regiao"] != referencia["regiao"], -p["vendas"], -p["notaMedia"], p["id"]),
+    catalogo = Catalogo(origem="GET /recomendacoes")
+    try:
+        estrategia, ordenados = ordenar_recomendacoes(catalogo, produto_id)
+    except (CatalogoIndisponivel, LogAcessosIndisponivel):
+        return erro(
+            "RECOMENDACAO_INDISPONIVEL", "Não foi possível gerar recomendações.", inicio, status=500,
         )
-    elif candidatos:
-        estrategia = "popularidade_geral_v1"
-        ordenados = sorted(candidatos, key=lambda p: (-p["vendas"], -p["notaMedia"], p["id"]))
-    else:
-        estrategia = "sem_resultados"
-        ordenados = []
 
     itens = [publico(p) for p in ordenados[:limite]]
     registrar(estrategia, len(itens), inicio, 200)
     return {"estrategia": estrategia, "itens": itens}
 
 
-@bentoml.service
+@bentoml.service(workers=1)
 @bentoml.asgi_app(app, path="/")
 class RecomendadorOrigem:
     """Hospeda o contrato GET do Origem via BentoML."""
