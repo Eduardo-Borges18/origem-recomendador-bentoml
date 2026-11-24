@@ -93,9 +93,9 @@ curl -fsS -w '\n' 'http://127.0.0.1:3000/recomendacoes?produtoId=00000000-0000-4
 
 Abra `logs/acessos.jsonl`. Use `cat logs/acessos.jsonl` no Linux ou macOS. No PowerShell, use `Get-Content -Encoding utf8 logs/acessos.jsonl`.
 
-Cada linha registra horário UTC, função e rota. Também inclui parâmetros resumidos, quantidade, IDs retornados e status. O log inclui o código quando há erro. Só identificadores confirmados de produtos entram no arquivo.
+Cada linha registra horário UTC, função e rota. Também inclui parâmetros resumidos, quantidade, IDs retornados e status. O log inclui o código quando há erro. Só produtos confirmados aparecem com o UUID original. Para produtos ausentes, `referencia_consulta` guarda o hash SHA-256 do UUID normalizado. Buscas pelo mesmo UUID geram a mesma referência.
 
-Repetir as chamadas acrescenta linhas ao mesmo arquivo. Use `ORIGEM_LOG_ACESSOS` para escolher outro arquivo por execução. O log operacional da resposta continua no terminal.
+Um log novo terá sete linhas após as três chamadas. Repetir o roteiro acrescenta outras sete ao mesmo arquivo. Use `ORIGEM_LOG_ACESSOS` para escolher outro arquivo por execução. O log operacional da resposta continua no terminal.
 
 ## 5. Resumo do uso dos dados
 

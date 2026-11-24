@@ -4,6 +4,7 @@ import json
 import os
 from datetime import UTC, datetime
 from functools import cached_property
+from hashlib import sha256
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
@@ -84,6 +85,7 @@ class Catalogo:
         produtos = self._ler(funcao, parametros)
         produto = next((registro for registro in produtos if registro["id"] == produto_id), None)
         if produto is None:
+            parametros["referencia_consulta"] = sha256(produto_id.encode("utf-8")).hexdigest()
             self._registrar(funcao, parametros, [], codigo_erro="PRODUTO_NAO_ENCONTRADO")
             return None
 

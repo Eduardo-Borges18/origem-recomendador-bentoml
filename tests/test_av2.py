@@ -47,7 +47,7 @@ class RecomendacoesAV2Test(unittest.TestCase):
 
     def resumo(self):
         resultado = subprocess.run(
-            [sys.executable, "resumo_acessos.py"], cwd=RAIZ,
+            [sys.executable, "-X", "utf8", "resumo_acessos.py"], cwd=RAIZ,
             capture_output=True, encoding="utf-8", timeout=10,
         )
         self.assertEqual(resultado.returncode, 0, resultado.stderr)
@@ -113,6 +113,27 @@ class RecomendacoesAV2Test(unittest.TestCase):
         self.assertEqual([
             registro["id"][-3:] for registro in resumo["registros_nunca_consultados"]
         ], ["005", "006"])
+        self.assertEqual(resumo["registros_nunca_consultados"][1]["nome"], "Caneca de cerâmica")
+
+    def test_log_correlaciona_buscas_ausentes_sem_expor_os_uuids(self):
+        outro_id = "00000000-0000-4000-8000-0000000000ab"
+        for produto_id in (outro_id, outro_id.upper(), INEXISTENTE):
+            self.assertEqual(self.recomendar(produtoId=produto_id).status_code, 200)
+
+        buscas = [evento for evento in self.eventos() if evento["funcao"] == "buscar_produto"]
+        self.assertEqual(len(buscas), 3)
+        for evento in buscas:
+            self.assertEqual(evento["codigo_erro"], "PRODUTO_NAO_ENCONTRADO")
+            self.assertIn("referencia_consulta", evento["parametros"])
+
+        primeira, repetida, diferente = [evento["parametros"]["referencia_consulta"] for evento in buscas]
+        self.assertTrue(primeira)
+        self.assertEqual(primeira, repetida)
+        self.assertNotEqual(primeira, diferente)
+        log = self.log.read_text(encoding="utf-8").lower()
+        for produto_id in (outro_id, INEXISTENTE):
+            self.assertNotIn(produto_id, log)
+            self.assertNotIn(produto_id.replace("-", ""), log)
 
     def test_mudar_vendas_inverte_os_dois_primeiros_na_proxima_requisicao(self):
         original = self.recomendar(produtoId=REFERENCIA, limite=2).json()["itens"]
